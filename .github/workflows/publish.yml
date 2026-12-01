@@ -1,106 +1,28 @@
-name: Publish to ComfyUI Registry
-
+name: Publish to Comfy registry
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "pyproject.toml"
 
 permissions:
-  contents: read
-
-concurrency:
-  group: comfy-registry-publish
-  cancel-in-progress: false
+  issues: write
 
 jobs:
-  validate:
-    if: github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/release-validation.yml
-
-  github-release:
-    if: github.ref == 'refs/heads/main'
-    needs: validate
-    environment: release
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-      actions: read
-      id-token: write
-      attestations: write
+  publish-node:
+    name: Publish Custom Node to registry
+    runs-on: ubuntu-latest
+    if: ${{ github.repository_owner == 'chriscollins500' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      - name: Check out code
+        uses: actions/checkout@v4
         with:
-          python-version: "3.12"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+          submodules: true
+      - name: Publish Custom Node
+        uses: Comfy-Org/publish-node-action@v1
         with:
-          name: release-${{ github.sha }}
-          path: dist
-      - name: Require configured human release approval
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          test "$(gh api "repos/$GITHUB_REPOSITORY/environments/release" --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length > 0')" = true
-      - name: Select the verified release files
-        id: bundle
-        run: |
-          python -m tools.release_bundle verify --commit "$GITHUB_SHA" --list-paths > "$RUNNER_TEMP/release-paths"
-          { echo 'paths<<EOF'; cat "$RUNNER_TEMP/release-paths"; echo EOF; } >> "$GITHUB_OUTPUT"
-      - name: Attest the tested, unchanged artifacts
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-path: ${{ steps.bundle.outputs.paths }}
-      - name: Verify each signed asset before creating the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -m tools.release_bundle verify --commit "$GITHUB_SHA" --attestations all
-      - name: Prepare update notes
-        run: python -m tools.prepare_registry_changelog --output "$RUNNER_TEMP/civiscribe-registry-changelog.md"
-      - name: Publish GitHub release without replacing existing tags or assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          VERSION=$(python -c 'from civiscribe.version import __version__; print(__version__)')
-          test -z "$(git ls-remote --tags origin "refs/tags/v$VERSION")"
-          mapfile -t assets < "$RUNNER_TEMP/release-paths"
-          gh release create "v$VERSION" "${assets[@]}" --target "$GITHUB_SHA" --title "CiviScribe $VERSION" --notes-file "$RUNNER_TEMP/civiscribe-registry-changelog.md"
-
-  publish:
-    if: github.ref == 'refs/heads/main'
-    needs: github-release
-    environment: release
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      attestations: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: "3.12"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: release-${{ github.sha }}
-          path: dist
-      - name: Install pinned publishing tools
-        run: python -m pip install "comfy-cli==1.26.0" "httpx==0.28.1"
-      - name: Preflight helper imports before creating an immutable version
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python -c "from tools.verify_registry_listing import load_project_registry_metadata; load_project_registry_metadata()"
-          python -m tools.release_bundle verify --commit "$GITHUB_SHA" --attestations registry
-      - name: Prepare Registry update notes
-        run: python -m tools.prepare_registry_changelog --output "$RUNNER_TEMP/civiscribe-registry-changelog.md"
-      - name: Publish the previously tested Registry archive (no rebuild)
-        env:
-          REGISTRY_ACCESS_TOKEN: ${{ secrets.REGISTRY_ACCESS_TOKEN }}
-        run: python -m tools.publish_registry_bundle --commit "$GITHUB_SHA" --changelog "$RUNNER_TEMP/civiscribe-registry-changelog.md"
-      - name: Synchronize and verify public Registry listing
-        env:
-          REGISTRY_ACCESS_TOKEN: ${{ secrets.REGISTRY_ACCESS_TOKEN }}
-        run: >-
-          python -m tools.verify_registry_listing
-          --sync-description
-          --attempts 12
-          --poll-delay-seconds 5
+          ## Add your own personal access token to your Github Repository secrets and reference it here.
+          personal_access_token: ${{ secrets.REGISTRY_ACCESS_TOKEN }}
